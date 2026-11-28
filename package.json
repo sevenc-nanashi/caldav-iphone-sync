@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "node dist/main.js",
+    "build": "vp pack",
     "dev": "pnpm run build && node --env-file-if-exists=.env dist/main.js",
     "prepare": "vp config"
   },

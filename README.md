@@ -50,12 +50,6 @@ END:VEVENT
 END:VCALENDAR
 ```
 
-同名のカレンダーは1つにまとめます。空のカレンダーを公開する場合も、名前を指定したVEVENTなしのVCALENDARを送信してください。
-
-endで受信したカレンダー全体に置き換えます。送信しなかった予定・カレンダーは削除され、appendが0回なら全件削除されます。endが成功するまでは既存データを保持します。送信件数の照合はないため、appendが失敗した場合はendを送らないでください。同時に複数の送信元から同期しないでください。
-
-同期は30分で期限切れになります。受信中にbeginを送ると現在の同期を破棄し、新しいIDで同期を開始します。破棄されたIDでのappend・endは404を返します。ただし、endによる保存処理中のbeginは409を返します。受信上限は1リクエスト8 MiB、同期全体32 MiB・10,000リクエスト・100カレンダーです。
-
 ## CalDAVから取得
 
 接続先は `PUBLIC_URL`、認証はHTTP Basicの `CALDAV_USER` / `CALDAV_PASSWORD` です。受信トークンとは別の資格情報を使います。
@@ -82,8 +76,6 @@ curl --user "$CALDAV_USER:$CALDAV_PASSWORD" \
   --data '<c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop><d:getetag/><c:calendar-data/></d:prop><c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT"/></c:comp-filter></c:filter></c:calendar-query>' \
   "$CALENDAR_URL"
 ```
-
-`calendar-multiget`、個別予定のGET／HEAD、If-None-Matchに対応します。予定のURLは名前とUIDから生成し、内容変更時にETagを更新します。利用側はPROPFINDの一覧とETagを比較し、新規・変更分を取得し、一覧から消えた予定を削除できます。
 
 ### 対応範囲
 

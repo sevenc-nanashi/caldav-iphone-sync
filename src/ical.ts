@@ -40,6 +40,19 @@ const CalendarMetadata = v.object({
 
 export function importCalendars(chunks: string[]): Calendar[] {
   const calendars: Calendar[] = [];
+  const sources = chunks.flatMap(parse);
+  const recurring = new Set<string>();
+  for (const source of sources) {
+    for (const event of source.getAllSubcomponents("vevent")) {
+      if (["rrule", "rdate", "recurrence-id"].some((name) => event.hasProperty(name)))
+        recurring.add(
+          JSON.stringify([
+            source.getFirstPropertyValue("x-wr-calname"),
+            event.getFirstPropertyValue("uid"),
+          ]),
+        );
+    }
+  }
   const groups = new Map<
     string,
     {
@@ -49,7 +62,7 @@ export function importCalendars(chunks: string[]): Calendar[] {
       zones: Map<string, string>;
     }
   >();
-  for (const source of chunks.flatMap(parse)) {
+  for (const source of sources) {
     const metadata = v.parse(CalendarMetadata, {
       name: source.getFirstPropertyValue("x-wr-calname"),
       color: source.getFirstPropertyValue("x-apple-calendar-color") ?? undefined,
@@ -67,9 +80,7 @@ export function importCalendars(chunks: string[]): Calendar[] {
       if (calendars.length >= 100) throw new HttpError(413, "Too many calendars");
       calendar = { id: hash(metadata.name), ...metadata, resources: [] };
       calendars.push(calendar);
-    } else if (metadata.color !== undefined) {
-      if (calendar.color !== undefined && calendar.color !== metadata.color)
-        throw new HttpError(409, "Conflicting calendar colors");
+    } else if (calendar.color === undefined && metadata.color !== undefined) {
       calendar.color = metadata.color;
     }
     const zones = source.getAllSubcomponents("vtimezone");
@@ -99,7 +110,13 @@ export function importCalendars(chunks: string[]): Calendar[] {
         if (error instanceof HttpError) throw error;
         throw new HttpError(400, "Invalid event date or property");
       }
-      const groupKey = `${calendar.id}/${hash(uid)}`;
+      // Separate exported occurrences need distinct UIDs for CalDAV clients too.
+      if (!recurring.has(JSON.stringify([metadata.name, uid])))
+        event.updatePropertyWithValue(
+          "uid",
+          `${hash(JSON.stringify([uid, event.getFirstProperty("dtstart")!.toICALString()]))}@caldav-iphone-sync`,
+        );
+      const groupKey = `${calendar.id}/${hash(String(event.getFirstPropertyValue("uid")))}`;
       let group = groups.get(groupKey);
       if (!group) {
         const root = new ICAL.Component("vcalendar");
@@ -119,8 +136,9 @@ export function importCalendars(chunks: string[]): Calendar[] {
       const recurrenceId = event.getFirstProperty("recurrence-id");
       const identity = recurrenceId ? recurrenceId.toICALString() : "master";
       const previous = group.events.get(identity);
-      if (previous && previous.toString() !== event.toString())
+      if (previous && previous.toString() !== event.toString()) {
         throw new HttpError(409, "Conflicting events with the same UID and RECURRENCE-ID");
+      }
       group.events.set(identity, event);
     }
   }
