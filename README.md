@@ -24,7 +24,9 @@ vp pack
 
 ## iPhoneから送信
 
-すべての受信APIに `Authorization: <PUSH_TOKEN>` を付けます。
+リファレンス実装：<https://www.icloud.com/shortcuts/773fc2c82de743e789703447633faf52>
+
+`Authorization: Bearer <PUSH_TOKEN>` を付けて以下の順で送信します。
 
 1. `POST /push-events/begin` を本文なしで送り、JSONレスポンスの `id` を保存する（`{"id":"…"}`）。
 2. iCalendarを `POST /push-events/append?id=<id>` に本文として送る。複数回送信できます。
