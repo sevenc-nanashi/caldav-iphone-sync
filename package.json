@@ -1,0 +1,26 @@
+{
+  "name": "caldav-iphone-sync",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node dist/main.js",
+    "dev": "pnpm run build && node --env-file-if-exists=.env dist/main.js",
+    "prepare": "vp config"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.11",
+    "hono": "^4.13.23",
+    "ical.js": "^2.2.1",
+    "saxes": "^6.0.0",
+    "valibot": "^1.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "vite-plus": "catalog:"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "packageManager": "pnpm@12.15.0"
+}

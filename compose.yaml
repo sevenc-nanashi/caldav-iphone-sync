@@ -1,0 +1,15 @@
+services:
+  app:
+    build: .
+    env_file: .env
+    environment:
+      PORT: "3000"
+      DATA_DIR: /app/data
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - calendar-data:/app/data
+    restart: unless-stopped
+    init: true
+volumes:
+  calendar-data:
