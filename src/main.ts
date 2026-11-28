@@ -75,62 +75,61 @@ const Index = v.pipe(v.string(), v.regex(/^(0|[1-9]\d{0,3})$/), v.transform(Numb
 
 const app = new Hono<{ Bindings: HttpBindings }>();
 
-app.all("*", async (c) => {
-  c.header("Cache-Control", "private, no-cache");
-  c.header("X-Content-Type-Options", "nosniff");
-  try {
-    const url = new URL(c.env.incoming.url!, config.PUBLIC_URL);
-    const push = url.pathname.startsWith("/push-events/");
-    const expected = push
-      ? `Bearer ${config.PUSH_TOKEN}`
-      : `Basic ${Buffer.from(`${config.CALDAV_USER}:${config.CALDAV_PASSWORD}`).toString("base64")}`;
-    const authorization = c.req.header("Authorization");
-    if (!authorization || !secretEquals(authorization, expected)) {
-      c.header(
-        "WWW-Authenticate",
-        push ? 'Bearer realm="iPhone upload"' : 'Basic realm="iPhone calendars", charset="UTF-8"',
-      );
-      throw new HttpError(401, "Unauthorized");
-    }
-    if (url.search || url.hash) throw new HttpError(400, "Query parameters are not supported");
-    if (push) {
-      if (c.req.method !== "POST") throw new HttpError(405, "Use POST");
-      const body = await readBody(c.env.incoming, 8 * 1024 * 1024);
-      let result: object = { ok: true };
-      if (url.pathname === "/push-events/begin") {
-        result = { id: store.begin(v.parse(BeginSchema, json(body))) };
-      } else {
-        const match = /^\/push-events\/([\da-f-]{36})\/(append\/([^/]+)|end)$/.exec(url.pathname);
-        if (!match) throw new HttpError(404, "Not found");
-        if (match[2] === "end") await store.end(match[1]!, v.parse(EndSchema, json(body)).count);
-        else store.append(match[1]!, v.parse(Index, match[3]), body);
-      }
-      return c.json(result);
-    } else {
-      const body = await readBody(c.env.incoming, 1024 * 1024);
-      return await serveDav(c, url.pathname, body, store.snapshot, config.PUBLIC_URL);
-    }
-  } catch (error) {
-    const status = error instanceof HttpError ? error.status : v.isValiError(error) ? 400 : 500;
-    const message =
-      error instanceof HttpError
-        ? error.message
-        : status === 400
-          ? "Invalid request"
-          : "Internal server error";
-    if (status === 500)
-      console.error(
-        JSON.stringify({
-          event: "request_failed",
-          error: error instanceof Error ? error.name : "UnknownError",
-        }),
-      );
-    return c.newResponse(message + "\n", {
-      status: status as ContentfulStatusCode,
-      headers: { "Content-Type": "text/plain; charset=utf-8" },
-    });
+app.use("/push-events/*", async (c, next) => {
+  if (c.req.method !== "POST") throw new HttpError(405, "Use POST");
+  const expected = `Bearer ${config.PUSH_TOKEN}`;
+  if (!secretEquals(c.req.header("Authorization") ?? "", expected)) {
+    throw new HttpError(401, "Unauthorized");
   }
+  await next();
 });
+
+app.post("/push-events/begin", async (c) => {
+  const body = await readBody(c.env.incoming, 8 * 1024 * 1024);
+  return c.json({ id: store.begin(v.parse(BeginSchema, json(body))) });
+});
+
+app.post("/push-events/:id{[0-9a-f-]{36}}/append/:index", async (c) => {
+  const body = await readBody(c.env.incoming, 8 * 1024 * 1024);
+  store.append(c.req.param("id"), v.parse(Index, c.req.param("index")), body);
+  return c.json({ ok: true });
+});
+
+app.post("/push-events/:id{[0-9a-f-]{36}}/end", async (c) => {
+  const body = await readBody(c.env.incoming, 8 * 1024 * 1024);
+  await store.end(c.req.param("id"), v.parse(EndSchema, json(body)).count);
+  return c.json({ ok: true });
+});
+
+app.on("ALL", ["/", "/.well-known/caldav", "/principals/*", "/calendars/*"], async (c) => {
+  const body = await readBody(c.env.incoming, 1024 * 1024);
+  const expected = `Basic ${Buffer.from(`${config.CALDAV_USER}:${config.CALDAV_PASSWORD}`).toString("base64")}`;
+  if (!secretEquals(c.req.header("Authorization") ?? "", expected)) {
+    throw new HttpError(401, "Unauthorized");
+  }
+
+  return serveDav(c, c.req.path, body, store.snapshot, config.PUBLIC_URL);
+});
+
+app.notFound(() => {
+  throw new HttpError(404, "Not found");
+});
+
+app.onError((error, c) => {
+  const status = error instanceof HttpError ? error.status : v.isValiError(error) ? 400 : 500;
+  const message =
+    error instanceof HttpError
+      ? error.message
+      : status === 400
+        ? "Invalid request"
+        : "Internal server error";
+  if (status === 500) console.error(JSON.stringify({ event: "request_failed", error: error.name }));
+  return c.newResponse(message + "\n", {
+    status: status as ContentfulStatusCode,
+    headers: { "Content-Type": "text/plain; charset=utf-8" },
+  });
+});
+
 const server = serve(
   {
     fetch: app.fetch,
