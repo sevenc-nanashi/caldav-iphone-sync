@@ -46,11 +46,8 @@ export class Store {
   }
 
   begin() {
-    if (
-      this.session &&
-      (this.session.committing || Date.now() - this.session.started < 30 * 60 * 1000)
-    ) {
-      throw new HttpError(409, "A sync is already in progress");
+    if (this.session?.committing) {
+      throw new HttpError(409, "Sync is being committed");
     }
     this.session = {
       id: randomUUID(),
