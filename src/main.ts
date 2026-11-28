@@ -85,7 +85,7 @@ app.all("*", async (c) => {
       ? `Bearer ${config.PUSH_TOKEN}`
       : `Basic ${Buffer.from(`${config.CALDAV_USER}:${config.CALDAV_PASSWORD}`).toString("base64")}`;
     const authorization = c.req.header("Authorization");
-    if (authorization === undefined || !secretEquals(authorization, expected)) {
+    if (!authorization || !secretEquals(authorization, expected)) {
       c.header(
         "WWW-Authenticate",
         push ? 'Bearer realm="iPhone upload"' : 'Basic realm="iPhone calendars", charset="UTF-8"',
@@ -105,9 +105,7 @@ app.all("*", async (c) => {
         if (match[2] === "end") await store.end(match[1]!, v.parse(EndSchema, json(body)).count);
         else store.append(match[1]!, v.parse(Index, match[3]), body);
       }
-      return c.body(JSON.stringify(result), 200, {
-        "Content-Type": "application/json; charset=utf-8",
-      });
+      return c.json(result);
     } else {
       const body = await readBody(c.env.incoming, 1024 * 1024);
       return await serveDav(c, url.pathname, body, store.snapshot, config.PUBLIC_URL);

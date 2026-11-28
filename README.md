@@ -76,7 +76,7 @@ endの本文（appendを3回送った場合）：
 
 - 自動検出：`/.well-known/caldav` → `/`
 - Principal：`/principals/iphone/`
-- Calendar home：`/calendars/`
+- Calendar home：`/calendars/iphone/`
 - 個別のカレンダー・予定URLはPROPFINDで取得する
 
 カレンダー一覧：
@@ -85,7 +85,7 @@ endの本文（appendを3回送った場合）：
 curl --user "$CALDAV_USER:$CALDAV_PASSWORD" \
   -X PROPFIND -H 'Depth: 1' -H 'Content-Type: application/xml' \
   --data '<d:propfind xmlns:d="DAV:"><d:prop><d:displayname/><d:resourcetype/></d:prop></d:propfind>' \
-  "$PUBLIC_URL/calendars/"
+  "$PUBLIC_URL/calendars/iphone/"
 ```
 
 取得したカレンダーURLを `CALENDAR_URL` に設定して予定を取得します。
@@ -102,9 +102,10 @@ curl --user "$CALDAV_USER:$CALDAV_PASSWORD" \
 ### 対応範囲
 
 - VEVENTの読み取り専用配信。PUT／DELETE／MKCALENDAR／PROPPATCHなどは405です。
-- PROPFINDのDepthは0または1を明示してください。無限Depthは受け付けません。
+- PROPFINDのDepthは0または1を明示してください。`prop`、`allprop`、空の本文に対応します。無限Depthと`propname`は受け付けません。
 - calendar-queryはVCALENDAR／VEVENTのcomp-filterとtime-rangeに対応します。プロパティ検索、calendar-dataの部分取得・展開、REPORTのtimezone指定は明示的に拒否します。
-- `sync-collection`、スケジューリング、free-busy-query、Web管理画面、購読用の単一ICS URLは提供しません。
+- `sync-collection`は初回の全件取得と変更なしの確認に対応します。変更履歴は保存せず、予定の追加・更新・削除後は古いトークンに403と`DAV:valid-sync-token`を返し、全件再取得を求めます。
+- スケジューリング、free-busy-query、Web管理画面、購読用の単一ICS URLは提供しません。
 - 日付のみ・タイムゾーン指定のない日時は、サーバーの期間検索ではUTCとして扱います。データ自体の終日・floating指定は保持します。
 - 期間検索は専用スレッドで実行し、1リクエストで100,000回の展開・3秒を上限とします。超過時は507です。同時に処理できる期間検索は1件で、実行中の追加要求は503になるため時間を置いて再試行してください。大量・古い繰り返しでは、期間を絞っても上限に達する場合があります。
 

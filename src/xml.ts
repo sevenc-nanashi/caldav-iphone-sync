@@ -3,8 +3,6 @@ import { HttpError, xml } from "./common.js";
 
 export const DAV = "DAV:";
 export const CAL = "urn:ietf:params:xml:ns:caldav";
-export const APPLE = "http://apple.com/ns/ical/";
-export const CS = "http://calendarserver.org/ns/";
 export interface Element {
   uri: string;
   name: string;
@@ -16,7 +14,6 @@ export const is = (element: Element, uri: string, name: string) =>
   element.uri === uri && element.name === name;
 export const child = (element: Element, uri: string, name: string) =>
   element.children.find((node) => is(node, uri, name));
-export const key = (element: Element) => `${element.uri}|${element.name}`;
 export const tag = (element: Element, content = "") =>
   `<x:${element.name} xmlns:x="${xml(element.uri)}">${content}</x:${element.name}>`;
 
