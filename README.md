@@ -22,36 +22,24 @@ vp check
 vp pack
 ```
 
-`npm start` はビルド済みファイルを起動します。環境変数は起動元で渡してください。`.env` を自動的に読むのは `npm run dev` です。
-
 ## iPhoneから送信
 
-すべての受信APIに `Authorization: Bearer <PUSH_TOKEN>` を付けます。CalDAVの認証情報では送信できません。
+すべての受信APIに `Authorization: <PUSH_TOKEN>` を付けます。
 
-1. `POST /push-events/begin` にカレンダー名と任意の色をJSONで送る。返された `id` を変数に保存する。
-2. 各iCalendarを `POST /push-events/{id}/append/{index}` に本文として送り、成功ごとに番号を増やす。
-3. 全送信成功後だけ `POST /push-events/{id}/end` に送信件数をJSONで送る。
+1. `POST /push-events/begin` を本文なしで送り、JSONレスポンスの `id` を保存する（`{"id":"…"}`）。
+2. iCalendarを `POST /push-events/append?id=<id>` に本文として送る。複数回送信できます。
+3. 全送信成功後だけ `POST /push-events/end?id=<id>` を本文なしで送る。
 
-beginの本文：
+appendとendにはbeginで受け取った同じIDを指定します。IDの省略・空文字は400、現在のセッションと一致しないIDは404を返します。
 
-```json
-{
-  "calendars": [
-    { "name": "個人", "color": "#3178C6" },
-    { "name": "仕事", "color": "#E89532FF" }
-  ]
-}
-```
-
-応答は `{"id":"<同期ID>"}` です。同名のカレンダーは一覧内で1項目にまとめ、その名前に対して予定を送信します。予定が0件のカレンダーも一覧に含めれば空のカレンダーとして公開されます。色は一覧で指定し、省略時には配信しません。
-
-appendの `Content-Type` は `text/calendar; charset=utf-8` とし、1リクエストにつき1つのVCALENDARを送ります。1つのVCALENDARに複数のVEVENTを含められます。
+appendの `Content-Type` は `text/calendar; charset=utf-8` とし、1リクエストに複数のVCALENDAR・VEVENTを含められます。カレンダー名は `X-WR-CALNAME`、任意の色は `X-APPLE-CALENDAR-COLOR` から取得します。色は `#RGB`・`#RRGGBB`・`#RRGGBBAA` に対応します。
 
 ```ics
 BEGIN:VCALENDAR
 VERSION:2.0
 PRODID:-//iPhone Calendar Sync//JA
 X-WR-CALNAME:個人
+X-APPLE-CALENDAR-COLOR:#3178C6
 BEGIN:VEVENT
 UID:sample-event
 DTSTAMP:20261127T000000Z
@@ -62,13 +50,11 @@ END:VEVENT
 END:VCALENDAR
 ```
 
-`X-WR-CALNAME` はbeginの一覧の名前と一致させてください。
+同名のカレンダーは1つにまとめます。空のカレンダーを公開する場合も、名前を指定したVEVENTなしのVCALENDARを送信してください。
 
-endの本文（appendを3回送った場合）：
+endで受信したカレンダー全体に置き換えます。送信しなかった予定・カレンダーは削除され、appendが0回なら全件削除されます。endが成功するまでは既存データを保持します。送信件数の照合はないため、appendが失敗した場合はendを送らないでください。同時に複数の送信元から同期しないでください。
 
-```json
-{ "count": 3 }
-```
+同期は30分で期限切れになります。同期中のbeginは409を返します。受信上限は1リクエスト8 MiB、同期全体32 MiB・10,000リクエスト・100カレンダーです。
 
 ## CalDAVから取得
 

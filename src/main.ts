@@ -5,7 +5,7 @@ import type { ContentfulStatusCode } from "hono/utils/http-status";
 import * as v from "valibot";
 import { HttpError, secretEquals } from "./common.js";
 import { serveDav } from "./dav.js";
-import { BeginSchema, EndSchema, Store } from "./store.js";
+import { Store } from "./store.js";
 
 const Required = v.pipe(v.string(), v.minLength(1));
 const config = v.parse(
@@ -64,19 +64,9 @@ async function readBody(req: IncomingMessage, limit: number): Promise<string> {
     throw new HttpError(400, "Request must be UTF-8");
   }
 }
-function json(body: string): unknown {
-  try {
-    return JSON.parse(body);
-  } catch {
-    throw new HttpError(400, "Invalid JSON");
-  }
-}
-const Index = v.pipe(v.string(), v.regex(/^(0|[1-9]\d{0,3})$/), v.transform(Number));
-
 const app = new Hono<{ Bindings: HttpBindings }>();
 
 app.use("/push-events/*", async (c, next) => {
-  if (c.req.method !== "POST") throw new HttpError(405, "Use POST");
   const expected = `Bearer ${config.PUSH_TOKEN}`;
   if (!secretEquals(c.req.header("Authorization") ?? "", expected)) {
     throw new HttpError(401, "Unauthorized");
@@ -84,21 +74,21 @@ app.use("/push-events/*", async (c, next) => {
   await next();
 });
 
-app.post("/push-events/begin", async (c) => {
-  const body = await readBody(c.env.incoming, 8 * 1024 * 1024);
-  return c.json({ id: store.begin(v.parse(BeginSchema, json(body))) });
+app.post("/push-events/begin", (c) => {
+  return c.json({ id: store.begin() });
 });
 
-app.post("/push-events/:id{[0-9a-f-]{36}}/append/:index", async (c) => {
+app.post("/push-events/append", async (c) => {
+  const id = v.parse(Required, c.req.query("id"));
   const body = await readBody(c.env.incoming, 8 * 1024 * 1024);
-  store.append(c.req.param("id"), v.parse(Index, c.req.param("index")), body);
-  return c.json({ ok: true });
+  store.append(id, body);
+  return c.body(null, 200);
 });
 
-app.post("/push-events/:id{[0-9a-f-]{36}}/end", async (c) => {
-  const body = await readBody(c.env.incoming, 8 * 1024 * 1024);
-  await store.end(c.req.param("id"), v.parse(EndSchema, json(body)).count);
-  return c.json({ ok: true });
+app.post("/push-events/end", async (c) => {
+  const id = v.parse(Required, c.req.query("id"));
+  await store.end(id);
+  return c.body(null, 200);
 });
 
 app.on("ALL", ["/", "/.well-known/caldav", "/principals/*", "/calendars/*"], async (c) => {

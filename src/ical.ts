@@ -1,31 +1,45 @@
 import ICAL from "ical.js";
 import * as v from "valibot";
 import { etag, hash, HttpError } from "./common.js";
-import type { Calendar, Manifest, Resource } from "./store.js";
+import type { Calendar, Resource } from "./store.js";
 
 const CalendarText = v.pipe(
   v.string(),
   v.regex(/^[^\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]*$/u),
 );
 
-function parse(text: string): ICAL.Component {
+function parse(text: string): ICAL.Component[] {
   try {
-    const calendar = new ICAL.Component(ICAL.parse(v.parse(CalendarText, text).trim()));
-    if (calendar.name !== "vcalendar" || calendar.getFirstPropertyValue("version") !== "2.0")
-      throw new Error();
-    if (calendar.getFirstProperty("method")) throw new Error();
-    return calendar;
+    const parsed = ICAL.parse(v.parse(CalendarText, text).trim());
+    const calendars = (typeof parsed[0] === "string" ? [parsed] : parsed).map(
+      (data: ConstructorParameters<typeof ICAL.Component>[0]) => new ICAL.Component(data),
+    );
+    if (!calendars.length) throw new Error();
+    for (const calendar of calendars) {
+      if (calendar.name !== "vcalendar" || calendar.getFirstPropertyValue("version") !== "2.0")
+        throw new Error();
+      if (calendar.getFirstProperty("method")) throw new Error();
+    }
+    return calendars;
   } catch {
-    throw new HttpError(400, "Expected one iCalendar 2.0 VCALENDAR without METHOD");
+    throw new HttpError(400, "Expected iCalendar 2.0 VCALENDAR without METHOD");
   }
 }
 
-export function importCalendars(chunks: string[], manifest: Manifest): Calendar[] {
-  const calendars = manifest.calendars.map((entry) => ({
-    id: hash(entry.name),
-    ...entry,
-    resources: [] as Resource[],
-  }));
+const CalendarMetadata = v.object({
+  name: v.pipe(
+    v.string(),
+    v.minLength(1),
+    v.maxLength(256),
+    v.regex(/^[^\x00-\x1f\x7f\ufffe\uffff]+$/u),
+  ),
+  color: v.optional(
+    v.pipe(v.string(), v.regex(/^#(?:[\da-fA-F]{3}|[\da-fA-F]{6}|[\da-fA-F]{8})$/)),
+  ),
+});
+
+export function importCalendars(chunks: string[]): Calendar[] {
+  const calendars: Calendar[] = [];
   const groups = new Map<
     string,
     {
@@ -35,11 +49,29 @@ export function importCalendars(chunks: string[], manifest: Manifest): Calendar[
       zones: Map<string, string>;
     }
   >();
-  for (const text of chunks) {
-    const source = parse(text);
-    const name = source.getFirstPropertyValue("x-wr-calname");
-    const calendar = calendars.find((item) => item.name === name);
-    if (!calendar) throw new HttpError(400, "X-WR-CALNAME must match a manifest calendar");
+  for (const source of chunks.flatMap(parse)) {
+    const metadata = v.parse(CalendarMetadata, {
+      name: source.getFirstPropertyValue("x-wr-calname"),
+      color: source.getFirstPropertyValue("x-apple-calendar-color") ?? undefined,
+    });
+    if (metadata.color?.length === 4)
+      metadata.color =
+        "#" +
+        metadata.color
+          .slice(1)
+          .split("")
+          .map((digit) => digit.repeat(2))
+          .join("");
+    let calendar = calendars.find((item) => item.name === metadata.name);
+    if (!calendar) {
+      if (calendars.length >= 100) throw new HttpError(413, "Too many calendars");
+      calendar = { id: hash(metadata.name), ...metadata, resources: [] };
+      calendars.push(calendar);
+    } else if (metadata.color !== undefined) {
+      if (calendar.color !== undefined && calendar.color !== metadata.color)
+        throw new HttpError(409, "Conflicting calendar colors");
+      calendar.color = metadata.color;
+    }
     const zones = source.getAllSubcomponents("vtimezone");
     for (const component of source.getAllSubcomponents()) {
       if (component.name !== "vevent" && component.name !== "vtimezone")
@@ -138,8 +170,8 @@ const overlaps = (start: ICAL.Time, end: ICAL.Time, range: Range) => {
 };
 
 export function matchesRange(resource: Resource, range: Range, budget: Budget): boolean {
-  const root = parse(resource.ics);
-  const events = root.getAllSubcomponents("vevent").map((component) => new ICAL.Event(component));
+  const [root] = parse(resource.ics);
+  const events = root!.getAllSubcomponents("vevent").map((component) => new ICAL.Event(component));
   const master = events.find((event) => !event.isRecurrenceException());
   const exceptions = events.filter((event) => event.isRecurrenceException());
   if (!master) return exceptions.some((event) => overlaps(event.startDate, event.endDate, range));
